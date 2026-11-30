@@ -1,0 +1,3 @@
+09:00Z app pedido=LAB-101 estado=pagado importe=49.90 USD
+09:01Z proveedor pedido=LAB-101 pago=pi_demo_101 estado=requires_payment_method
+09:02Z monitoreo pedido=LAB-101 alerta=estado_inconsistente

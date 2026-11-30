@@ -1,0 +1,16 @@
+name: basic-forensic-analysis
+
+services:
+  pagos:
+    image: alpine:3.22
+    init: true
+    network_mode: none
+    read_only: true
+    volumes:
+      - type: bind
+        source: ./escenarios/${REGISTRO_FORENSE:-incidente}.log
+        target: /registro.log
+        read_only: true
+        bind:
+          create_host_path: false
+    command: ["/bin/sh", "-c", "cat /registro.log && exec sleep 86400"]

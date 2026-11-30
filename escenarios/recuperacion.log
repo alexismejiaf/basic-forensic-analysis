@@ -1,0 +1,4 @@
+09:26Z prueba pago_confirmado=PASS pedido=LAB-102
+09:27Z prueba firma_invalida_rechazada=PASS
+09:28Z prueba duplicado_sin_segunda_entrega=PASS
+09:29Z prueba conciliacion=PASS pedido=LAB-101 estado=pendiente
