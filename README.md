@@ -1,136 +1,96 @@
 # Análisis forense básico en un ecommerce con Stripe
 
-El comercio marca el pedido ficticio `LAB-101` como pagado. El registro simulado del proveedor indica que todavía requiere un medio de pago. La decisión inicial es retener el despacho y preservar la evidencia.
+El ejercicio genera **5,000 pedidos y 5,000 registros de pago sintéticos** de un día. Una importación histórica dejó 12 pedidos marcados como pagados en la tienda. Sus pagos en el proveedor simulado todavía requieren un medio de pago.
 
-El ejercicio usa un contenedor sin red ni puertos publicados. Lee registros sintéticos de solo lectura. La captura y la verificación de integridad ocurren en Docker. Las líneas `PASS` del segundo escenario representan los resultados esperados de pruebas de recuperación.
+## Por qué usar Docker
+
+Cada paso se ejecuta en un contenedor nuevo con la misma versión de Python y SQLite. Un volumen conserva los pedidos, las retenciones y los cambios entre ejecuciones. Las capturas CSV quedan en la computadora para poder revisarlas y verificar sus hashes. El contenedor ejecuta el escenario sin red ni puertos publicados. [Volúmenes de Docker](https://docs.docker.com/engine/storage/volumes/)
 
 ## Requisitos
 
-- Docker con el comando `docker compose`. Docker Desktop lo incluye. En Linux está disponible como complemento de Docker Engine. [Instalar Docker Compose](https://docs.docker.com/compose/install/)
-- Git para clonar el repositorio.
-
-Comprueba que Docker esté iniciado y que Compose esté disponible.
-
-```sh
-docker info
-docker compose version
-```
-
-## Demostración paso a paso
-
-### 1. Clonar y validar
+Git y Docker con el comando ``docker compose``. En Windows, usa contenedores Linux. [Instalar Docker Compose](https://docs.docker.com/compose/install/)
 
 ```sh
 git clone https://github.com/alexismejiaf/basic-forensic-analysis.git
 cd basic-forensic-analysis
+mkdir evidencia
 docker compose config --quiet
 ```
 
-### 2. Arrancar y revisar el incidente
+Si la carpeta ``evidencia`` ya existe, reutilízala. La primera ejecución descarga la imagen de Python.
+
+## Demostración paso a paso
+
+### 1. Preparar el día de operaciones
 
 ```sh
-docker compose up -d pagos
-docker compose logs --no-color --timestamps pagos
+docker compose run --rm -T --interactive=false forense iniciar
 ```
 
-La primera ejecución descarga Alpine si hace falta. Espera a que aparezcan las tres líneas del escenario. Si la salida todavía está vacía, repite el comando de registros.
+El resultado esperado es **5,000 pedidos y 5,000 registros de pago**. Volver a ejecutar ``iniciar`` conserva el estado del ensayo. Los datos del comercio y del proveedor están en tablas separadas de SQLite.
 
-Busca `estado=pagado`, `estado=requires_payment_method` y `alerta=estado_inconsistente`. La fecha que añade Docker corresponde a la ejecución. Las horas `09:00Z` a `09:02Z` pertenecen al caso ficticio. La letra `Z` indica UTC.
-
-### 3. Capturar los registros y calcular SHA-256
-
-Usa una carpeta nueva por ensayo. Si `ensayo-01` ya existe, cambia ese nombre antes de ejecutar el bloque. Comprueba que la captura contiene las tres líneas anteriores.
-
-**macOS**
+### 2. Exportar el día completo
 
 ```sh
-evidencia=evidencia/ensayo-01
-(
-  umask 077
-  mkdir -p evidencia &&
-    mkdir "$evidencia" &&
-    docker compose logs --no-color --timestamps pagos > "$evidencia/pagos.log" &&
-    shasum -a 256 "$evidencia/pagos.log" > "$evidencia/SHA256SUMS"
-)
+docker compose run --rm -T --interactive=false forense exportar dia-01 --desde 2026-11-30T00:00:00Z --hasta 2026-12-01T00:00:00Z
 ```
 
-**Linux**
+``evidencia/dia-01/`` contiene ``pedidos.csv``, ``pagos.csv``, ``eventos.csv``, el intervalo de captura y ``SHA256SUMS``. El inicio se incluye y el final es exclusivo. Usa un nombre nuevo para otra captura.
 
-Usa el bloque de macOS y sustituye `shasum -a 256` por `sha256sum`.
-
-**Windows PowerShell**
-
-```powershell
-$evidencia = 'evidencia/ensayo-01'
-New-Item -ItemType Directory -Path evidencia -Force | Out-Null
-New-Item -ItemType Directory -Path $evidencia -ErrorAction Stop | Out-Null
-docker compose logs --no-color --timestamps pagos | Set-Content -Encoding utf8 "$evidencia/pagos.log"
-(Get-FileHash "$evidencia/pagos.log" -Algorithm SHA256).Hash |
-    Set-Content -Encoding ascii "$evidencia/SHA256.txt"
-```
-
-Para la cadena de custodia, registra el nombre del archivo, el origen, la fecha y hora UTC, quién lo recolectó y el hash. El hash permite comprobar si la copia conserva los mismos bytes desde la captura.
-
-### 4. Contener el servicio
+### 3. Identificar las transacciones que se investigarán
 
 ```sh
-docker compose stop pagos
-docker compose ps -a pagos
+docker compose run --rm -T --interactive=false forense analizar dia-01
 ```
 
-El servicio debe figurar como `Exited`. Esto representa la contención del componente afectado. En el caso del ecommerce, la medida inicial retiene los despachos de los pedidos en revisión.
+La regla busca pedidos que la tienda da por pagados y los cruza con el proveedor mediante el ``PaymentIntent``. Marca los que carecen de confirmación o tienen diferencias de importe o moneda. Los 5,000 registros del caso producen **12 hallazgos**. La salida muestra hora UTC, pedido, referencia del pago, estado y origen del cambio. Todos apuntan a ``lote-0900``.
 
-### 5. Representar la erradicación y revisar la recuperación
-
-En el caso de estudio, el equipo investiga y corrige la causa antes de recuperar el flujo de pagos. En la demo, el archivo de recuperación representa el escenario posterior a esa corrección.
+La primera línea identifica ``LAB-101`` y ``pi_demo_101``. Puedes consultar el estado y el historial de ese pedido:
 
 ```sh
-docker compose --env-file escenarios/recuperacion.env up -d --force-recreate pagos
-docker compose logs --no-color --timestamps pagos
+docker compose run --rm -T --interactive=false forense pedido LAB-101
 ```
 
-Comprueba que aparecen cuatro líneas `PASS`. Corresponden a un pago confirmado, una firma inválida rechazada, un evento duplicado sin segunda entrega y la conciliación de `LAB-101` como pendiente.
-
-### 6. Verificar la evidencia original
-
-Ejecuta el bloque de tu plataforma en la misma terminal. La verificación debe devolver `OK`.
-
-**macOS**
+Si ya tienes una alerta con hora, también puedes exportar el intervalo acotado y aplicar la misma regla:
 
 ```sh
-shasum -a 256 -c "$evidencia/SHA256SUMS"
+docker compose run --rm -T --interactive=false forense exportar ventana-01 --desde 2026-11-30T09:00:00Z --hasta 2026-11-30T09:15:00Z
+docker compose run --rm -T --interactive=false forense analizar ventana-01
 ```
 
-**Linux**
+### 4. Contener solo los pedidos afectados
 
 ```sh
-sha256sum -c "$evidencia/SHA256SUMS"
+docker compose run --rm -T --interactive=false forense contener dia-01
+docker compose run --rm -T --interactive=false forense pedido LAB-101
+docker compose run --rm -T --interactive=false forense despachar LAB-102
 ```
 
-**Windows PowerShell**
+La primera ejecución retiene los **12 pedidos discrepantes**. ``LAB-101`` queda ``retenido``. El ejercicio registra el despacho legítimo de ``LAB-102`` mientras se investiga el lote. Repetir ese último comando informa cero entregas adicionales.
 
-```powershell
-$esperado = (Get-Content "$evidencia/SHA256.txt").Trim()
-$actual = (Get-FileHash "$evidencia/pagos.log" -Algorithm SHA256).Hash
-if ($actual -ne $esperado) { throw 'El SHA-256 no coincide' }
-Write-Output 'SHA-256 OK'
-```
-
-### 7. Cerrar o repetir
+### 5. Erradicar la causa simulada
 
 ```sh
-docker compose down
+docker compose run --rm -T --interactive=false forense erradicar
+docker compose run --rm -T --interactive=false forense pedido LAB-101
 ```
 
-Las capturas quedan en `evidencia/`. Para repetir el ejercicio, vuelve al paso 2 y crea una carpeta nueva en el paso 3.
+El historial del backend vincula los cambios a la importación histórica. El laboratorio deshabilita el lote en SQLite y corrige el estado del pago de los 12 pedidos a ``pendiente``. Los pedidos siguen retenidos hasta conciliarlos.
 
-## Archivos del laboratorio
+### 6. Recuperar y verificar
 
-| Archivo | Función |
-| --- | --- |
-| `compose.yaml` | Define el contenedor aislado que emite los registros. |
-| `escenarios/incidente.log` | Contiene el pedido inconsistente y su alerta. |
-| `escenarios/recuperacion.log` | Representa los resultados esperados de recuperación. |
-| `escenarios/recuperacion.env` | Selecciona el registro de recuperación al recrear el servicio. |
+```sh
+docker compose run --rm -T --interactive=false forense recuperar dia-01
+docker compose run --rm -T --interactive=false forense pedido LAB-101
+docker compose run --rm -T --interactive=false forense verificar dia-01
+```
 
-Referencias técnicas. [NIST SP 800-61 Rev. 3](https://doi.org/10.6028/NIST.SP.800-61r3), [NIST SP 800-86](https://doi.org/10.6028/NIST.SP.800-86), [Docker Compose logs](https://docs.docker.com/reference/cli/docker/compose/logs/).
+La recuperación coteja estado, importe y moneda con el proveedor simulado. Se esperan **12 pedidos conciliados como pendientes de pago**, **0 retenidos sin resolver** y **SHA-256 OK**. ``LAB-101`` queda pendiente de pago y su historial conserva las acciones ejecutadas. Las capturas originales siguen disponibles para la revisión.
+
+### Repetir con datos nuevos
+
+Usa el prefijo ``docker compose -p forense-ensayo-02`` en cada comando, incluido ``iniciar``, y elige nuevos nombres de captura. Cada proyecto tiene su propio volumen.
+
+## Alcance del ejercicio
+
+El escenario representa una jornada de operaciones y usa referencias y estados sintéticos del proveedor. El volumen conserva los cambios reales del laboratorio. Los pasos validan la identificación, la contención selectiva y la conciliación en el conjunto simulado. [Estados de PaymentIntent](https://docs.stripe.com/api/payment_intents/object) · [Respuesta a incidentes de NIST](https://doi.org/10.6028/NIST.SP.800-61r3)

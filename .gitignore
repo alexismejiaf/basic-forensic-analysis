@@ -1,3 +1,4 @@
 /.env
 /evidencia/
 .DS_Store
+__pycache__/

@@ -1,16 +1,25 @@
 name: basic-forensic-analysis
 
 services:
-  pagos:
-    image: alpine:3.22
-    init: true
+  forense:
+    image: python:3.13-alpine
     network_mode: none
     read_only: true
+    entrypoint: ["python", "/app/forense.py"]
+    command: ["--help"]
     volumes:
       - type: bind
-        source: ./escenarios/${REGISTRO_FORENSE:-incidente}.log
-        target: /registro.log
+        source: ./forense.py
+        target: /app/forense.py
         read_only: true
         bind:
           create_host_path: false
-    command: ["/bin/sh", "-c", "cat /registro.log && exec sleep 86400"]
+      - type: bind
+        source: ./evidencia
+        target: /evidencia
+        bind:
+          create_host_path: false
+      - datos:/datos
+
+volumes:
+  datos:
